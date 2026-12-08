@@ -1,0 +1,43 @@
+name: control_accesos_app
+description: Aplicacion movil para control de accesos
+
+publish_to: 'none'
+
+version: 1.0.0+1
+
+environment:
+  sdk: '^3.13.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  cupertino_icons: ^1.0.8
+  http: ^1.2.2
+
+  webview_flutter: ^4.13.0
+
+  #msal_flutter: ^2.0.1
+
+  jwt_decoder: ^2.0.1
+  #flutter_appauth: ^13.0.0
+
+  aad_oauth: ^1.0.1
+
+  share_plus: ^10.1.2
+
+  intl: ^0.20.2
+
+  firebase_core: ^3.15.2
+  firebase_messaging: ^15.2.10
+
+  flutter_local_notifications: ^19.4.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
