@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import '../global.dart';
 
@@ -140,5 +141,20 @@ class ApiService {
         '&token=$token',
       ),
     );
+  }
+
+  static Future<bool> emitirAudioPortero(String claveMensaje) async {
+    try {
+      final uri = Uri.parse('$baseUrl/portero/audio').replace(
+        queryParameters: {'mensaje': claveMensaje},
+      );
+      final response = await http
+          .post(uri)
+          .timeout(const Duration(seconds: 4));
+      return response.statusCode == 200;
+    } catch (e) {
+      debugPrint('Error enviando audio al portero: $e');
+      return false;
+    }
   }
 }

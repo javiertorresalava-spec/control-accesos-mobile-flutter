@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../main.dart';
+import '../services/api_service.dart';
 import '../services/local_notification_service.dart';
 import '../global.dart';
 
@@ -90,6 +91,10 @@ class _AlertaPorteroScreenState extends State<AlertaPorteroScreen>
   Future<void> _contestarYVerCamara() async {
     AlertaPorteroScreen.estaAbierta = false;
     AlertaPorteroScreen.ultimaVezCerrada = DateTime.now();
+
+    if (widget.tipo != 'bloqueo') {
+      ApiService.emitirAudioPortero('residente_atendiendo');
+    }
 
     await _detenerRingtoneYVibracion();
     _vibracionTimer?.cancel();
