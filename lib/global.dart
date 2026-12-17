@@ -8,11 +8,13 @@ String usuarioActual = "";
 
 // SERVIDOR PRINCIPAL CASA
 String servidorBackend =
-    "http://192.168.1.23:8000";
+    //"http://192.168.1.23:8000";
+    "http://192.168.1.12:8000";
 
 // STREAM CAMARA CASA
 String servidorCamara =
-    "http://192.168.1.23:5001";
+    //"http://192.168.1.23:5001";
+    "http://192.168.1.12:5001";
 
 // SERVIDOR PRINCIPAL HOTSPOD
 //String servidorBackend =
