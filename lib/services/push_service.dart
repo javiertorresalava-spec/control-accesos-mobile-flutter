@@ -7,25 +7,19 @@ import 'local_notification_service.dart';
 Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   try {
     await Firebase.initializeApp();
-    await LocalNotificationService.inicializar();
 
     final tipo = message.data['tipo'];
-    if (tipo == 'timbre' || tipo == 'bloqueo') {
+    if (esTipoAlertaCritica(tipo)) {
       final titulo = message.data['titulo'] ?? 'Alerta de Portero';
       final cuerpo = message.data['cuerpo'] ?? '';
-      final viviendaId = message.data['vivienda_id'] ?? '1';
+      final viviendaId = message.data['vivienda_id'] ?? '0';
 
+      // Solo se guarda como respaldo breve (45 s). TimbreReceiver.kt maneja
+      // nativamente audio, vibración, wakeLock, notificación 2026 y pantalla completa.
       await LocalNotificationService.guardarAlertaPendiente(
-        tipo: tipo,
+        tipo: tipo!,
         titulo: titulo,
         cuerpo: cuerpo,
-        viviendaId: viviendaId,
-      );
-
-      await LocalNotificationService.mostrarAlertaCritica(
-        tipo: tipo,
-        titulo: titulo,
-        mensaje: cuerpo,
         viviendaId: viviendaId,
       );
     }
@@ -39,26 +33,19 @@ class PushService {
     final token = await FirebaseMessaging.instance.getToken();
     debugPrint("TOKEN FCM: $token");
 
-    // 1. Dentro de la app: suena y vibra una sola vez y abre la pantalla de alerta
+    // 1. Dentro de la app: abre directo la pantalla de alerta sin banner redundante
     FirebaseMessaging.onMessage.listen((mensaje) async {
       final tipo = mensaje.data['tipo'];
 
-      if (tipo == 'timbre' || tipo == 'bloqueo') {
+      if (esTipoAlertaCritica(tipo)) {
         if (LocalNotificationService.estaAlertaAbierta) return;
 
         final titulo = mensaje.data['titulo'] ?? 'Alerta de Portero';
         final cuerpo = mensaje.data['cuerpo'] ?? '';
-        final viviendaId = mensaje.data['vivienda_id'] ?? '1';
-
-        await LocalNotificationService.mostrarAlertaCritica(
-          tipo: tipo,
-          titulo: titulo,
-          mensaje: cuerpo,
-          viviendaId: viviendaId,
-        );
+        final viviendaId = mensaje.data['vivienda_id'] ?? '0';
 
         LocalNotificationService.abrirPantallaAlerta(
-          tipo: tipo,
+          tipo: tipo!,
           titulo: titulo,
           cuerpo: cuerpo,
           viviendaId: viviendaId,
@@ -72,16 +59,16 @@ class PushService {
       }
     });
 
-    // 2. Desde fuera de la app: al tocar la notificación abre la alerta marcada como segundo plano
+    // 2. Al tocar una notificación desde segundo plano
     FirebaseMessaging.onMessageOpenedApp.listen((mensaje) async {
       await LocalNotificationService.limpiarAlertaPendiente();
       final tipo = mensaje.data['tipo'];
-      if (tipo == 'timbre' || tipo == 'bloqueo') {
+      if (esTipoAlertaCritica(tipo)) {
         LocalNotificationService.abrirPantallaAlerta(
-          tipo: tipo,
+          tipo: tipo!,
           titulo: mensaje.data['titulo'] ?? 'Alerta de Portero',
           cuerpo: mensaje.data['cuerpo'] ?? '',
-          viviendaId: mensaje.data['vivienda_id'] ?? '1',
+          viviendaId: mensaje.data['vivienda_id'] ?? '0',
           desdeSegundoPlano: true,
         );
       }

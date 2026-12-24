@@ -3,6 +3,7 @@ package com.controlaccesosjt.app
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.util.Log
 
 class TimbreReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -10,24 +11,24 @@ class TimbreReceiver : BroadcastReceiver() {
 
         val extras = intent.extras ?: return
         val tipo = extras.getString("tipo") ?: return
+        Log.d("TimbreDebug", "FCM recibido en TimbreReceiver tipo=$tipo")
 
-        if (tipo == "timbre" || tipo == "bloqueo") {
-            val defaultVivienda = if (tipo == "bloqueo") "0" else "2"
+        if (tipo == "timbre" || tipo == "bloqueo" || tipo == "bloqueo_casa") {
             val viviendaId = extras.getString("viviendaId")
                 ?: extras.getString("vivienda_id")
                 ?: extras.getString("vivienda")
-                ?: defaultVivienda
+                ?: "0"
 
-            val defaultTitulo = if (tipo == "bloqueo") {
-                "🚨 Alerta de Seguridad: Sistema Bloqueado"
-            } else {
-                "Timbre - Casa $viviendaId"
+            val defaultTitulo = when (tipo) {
+                "bloqueo" -> "🚨 Sistema Bloqueado"
+                "bloqueo_casa" -> "🚨 Teclado Bloqueado - Casa $viviendaId"
+                else -> "Timbre - Casa $viviendaId"
             }
 
-            val defaultMensaje = if (tipo == "bloqueo") {
-                "Sistema bloqueado por 30 segundos debido a 3 intentos fallidos"
-            } else {
-                "Alguien está llamando a la puerta de Casa $viviendaId"
+            val defaultMensaje = when (tipo) {
+                "bloqueo" -> "Ingreso principal bloqueado por 30 segundos (3 intentos fallidos)"
+                "bloqueo_casa" -> "Teclado de Casa $viviendaId bloqueado por 30 segundos (3 intentos fallidos)"
+                else -> "Alguien está llamando a la puerta de Casa $viviendaId"
             }
 
             val titulo = extras.getString("titulo")

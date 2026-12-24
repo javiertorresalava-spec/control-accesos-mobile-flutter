@@ -46,6 +46,7 @@ class _AlertaPorteroScreenState extends State<AlertaPorteroScreen>
 
   Timer? _vibracionTimer;
   late AnimationController _pulsoController;
+  bool _alertaYaCerrada = false;
 
   Future<void> _iniciarRingtoneYVibracion() async {
     try {
@@ -81,7 +82,10 @@ class _AlertaPorteroScreenState extends State<AlertaPorteroScreen>
 
   @override
   void dispose() {
-    AlertaPorteroScreen.estaAbierta = false;
+    if (!_alertaYaCerrada) {
+      LocalNotificationService.marcarAlertaCerrada();
+      LocalNotificationService.cancelarTodas();
+    }
     _detenerRingtoneYVibracion();
     _vibracionTimer?.cancel();
     _pulsoController.dispose();
@@ -89,20 +93,19 @@ class _AlertaPorteroScreenState extends State<AlertaPorteroScreen>
   }
 
   Future<void> _contestarYVerCamara() async {
-    AlertaPorteroScreen.estaAbierta = false;
-    AlertaPorteroScreen.ultimaVezCerrada = DateTime.now();
+    _alertaYaCerrada = true;
+    LocalNotificationService.marcarAlertaCerrada();
 
-    if (widget.tipo != 'bloqueo') {
+    if (widget.tipo == 'timbre') {
       ApiService.emitirAudioPortero('residente_atendiendo');
     }
 
     await _detenerRingtoneYVibracion();
     _vibracionTimer?.cancel();
-    await LocalNotificationService.leerYLimpiarAlertaPendiente();
     await LocalNotificationService.cancelarTodas();
 
     final idRecibido = int.tryParse(widget.viviendaId) ?? 0;
-    if (idRecibido > 0) {
+    if (viviendaIdActual == 0 && idRecibido > 0) {
       viviendaIdActual = idRecibido;
     }
 
@@ -117,12 +120,11 @@ class _AlertaPorteroScreenState extends State<AlertaPorteroScreen>
   }
 
   Future<void> _ignorarAlerta() async {
-    AlertaPorteroScreen.estaAbierta = false;
-    AlertaPorteroScreen.ultimaVezCerrada = DateTime.now();
+    _alertaYaCerrada = true;
+    LocalNotificationService.marcarAlertaCerrada();
 
     await _detenerRingtoneYVibracion();
     _vibracionTimer?.cancel();
-    await LocalNotificationService.leerYLimpiarAlertaPendiente();
     await LocalNotificationService.cancelarTodas();
 
     if (!mounted) return;
@@ -141,7 +143,8 @@ class _AlertaPorteroScreenState extends State<AlertaPorteroScreen>
 
   @override
   Widget build(BuildContext context) {
-    final bool esBloqueo = widget.tipo == 'bloqueo';
+    final bool esBloqueoCasa = widget.tipo == 'bloqueo_casa';
+    final bool esBloqueo = widget.tipo == 'bloqueo' || esBloqueoCasa;
     final Color colorFondo =
         esBloqueo ? const Color(0xFF450A0A) : const Color(0xFF0F172A);
     final Color colorAcento =
@@ -174,9 +177,11 @@ class _AlertaPorteroScreenState extends State<AlertaPorteroScreen>
                     const SizedBox(width: 8),
                     Flexible(
                       child: Text(
-                        esBloqueo
-                            ? "ALERTA DE SEGURIDAD • PORTERO IoT"
-                            : "VIDEOPORTERO RESIDENCIAL • CASA ${widget.viviendaId}",
+                        esBloqueoCasa
+                            ? "ALERTA DE SEGURIDAD • CASA ${widget.viviendaId}"
+                            : esBloqueo
+                                ? "ALERTA DE SEGURIDAD • PORTERO IoT"
+                                : "VIDEOPORTERO RESIDENCIAL • CASA ${widget.viviendaId}",
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -238,42 +243,46 @@ class _AlertaPorteroScreenState extends State<AlertaPorteroScreen>
 
               Column(
                 children: [
-                  SizedBox(
-                    width: double.infinity,
-                    child: ElevatedButton.icon(
-                      onPressed: _contestarYVerCamara,
-                      icon: const Icon(Icons.videocam, size: 24),
-                      label: const Text(
-                        "CONTESTAR Y VER CÁMARA",
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 15.5,
-                          fontWeight: FontWeight.bold,
-                          letterSpacing: 0.4,
+                  if (!esBloqueoCasa) ...[
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton.icon(
+                        onPressed: _contestarYVerCamara,
+                        icon: const Icon(Icons.videocam, size: 24),
+                        label: const Text(
+                          "CONTESTAR Y VER CÁMARA",
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.bold,
+                            letterSpacing: 0.4,
+                          ),
                         ),
-                      ),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF16A34A),
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(
-                          vertical: 15,
-                          horizontal: 16,
-                        ),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF16A34A),
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(
+                            vertical: 15,
+                            horizontal: 16,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 14),
+                    const SizedBox(height: 14),
+                  ],
                   SizedBox(
                     width: double.infinity,
                     child: OutlinedButton.icon(
                       onPressed: _ignorarAlerta,
                       icon: const Icon(Icons.close),
-                      label: const Text(
-                        "IGNORAR ALERTA",
-                        style: TextStyle(
+                      label: Text(
+                        esBloqueoCasa
+                            ? "ENTENDIDO / CERRAR ALERTA"
+                            : "IGNORAR ALERTA",
+                        style: const TextStyle(
                           fontSize: 15,
                           fontWeight: FontWeight.w600,
                         ),

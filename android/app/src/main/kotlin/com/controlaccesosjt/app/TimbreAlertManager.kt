@@ -1,5 +1,6 @@
 package com.controlaccesosjt.app
 
+import android.app.ActivityOptions
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -14,11 +15,14 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.Settings
+import android.util.Log
 import androidx.core.app.NotificationCompat
 
 object TimbreAlertManager {
-    private const val CHANNEL_ID = "canal_timbre_critico_v2"
+    private const val TAG = "TimbreDebug"
+    private const val CHANNEL_ID = "canal_timbre_critico_v3"
     private const val NOTIFICATION_ID = 2026
+    private const val LEGACY_FLUTTER_NOTIFICATION_ID = 999
 
     private var mediaPlayer: MediaPlayer? = null
     private var vibrator: Vibrator? = null
@@ -31,10 +35,12 @@ object TimbreAlertManager {
         mensaje: String,
         viviendaId: String
     ) {
+        val ts = System.currentTimeMillis()
+        Log.d(TAG, "iniciarAlertaCompleta tipo=$tipo casa=$viviendaId ts=$ts")
         encenderPantallaSiApagada(context)
         iniciarSonidoYVibracion(context)
-        mostrarNotificacionBarra(context, tipo, titulo, mensaje, viviendaId)
-        abrirActividadEncima(context, tipo, titulo, mensaje, viviendaId)
+        mostrarNotificacionBarra(context, tipo, titulo, mensaje, viviendaId, ts)
+        abrirActividadEncima(context, tipo, titulo, mensaje, viviendaId, ts)
     }
 
     private fun encenderPantallaSiApagada(context: Context) {
@@ -44,31 +50,31 @@ object TimbreAlertManager {
                 @Suppress("DEPRECATION")
                 val wakeLock = pm.newWakeLock(
                     PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
-                            PowerManager.ACQUIRE_CAUSES_WAKEUP or
-                            PowerManager.ON_AFTER_RELEASE,
+                        PowerManager.ACQUIRE_CAUSES_WAKEUP or
+                        PowerManager.ON_AFTER_RELEASE,
                     "ControlAccesosJT:TimbreWakeLock"
                 )
-                wakeLock.acquire(8000L)
+                wakeLock.acquire(15000L)
             }
         } catch (e: Exception) {
-            e.printStackTrace()
+            Log.e(TAG, "Error WakeLock: ${e.message}", e)
         }
     }
 
     fun iniciarSonidoYVibracion(context: Context) {
-        // Evita reiniciar o duplicar el audio si ya está sonando desde TimbreReceiver
         if (alertaEnCurso && mediaPlayer?.isPlaying == true) return
         alertaEnCurso = true
 
-        // 1. Iniciar Ringtone en bucle continuo con MediaPlayer
         try {
             mediaPlayer?.release()
             val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
             mediaPlayer = MediaPlayer().apply {
+                setWakeMode(context.applicationContext, PowerManager.PARTIAL_WAKE_LOCK)
                 setDataSource(context.applicationContext, uri)
                 setAudioAttributes(
                     AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                        .setUsage(AudioAttributes.USAGE_ALARM)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                         .build()
                 )
@@ -76,11 +82,12 @@ object TimbreAlertManager {
                 prepare()
                 start()
             }
+            Log.d(TAG, "Audio de alerta iniciado")
         } catch (e: Exception) {
-            e.printStackTrace()
+            alertaEnCurso = false
+            Log.e(TAG, "Error iniciando audio: ${e.message}", e)
         }
 
-        // 2. Iniciar Vibración continua
         try {
             vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
@@ -98,7 +105,7 @@ object TimbreAlertManager {
                 vibrator?.vibrate(patron, 0)
             }
         } catch (e: Exception) {
-            e.printStackTrace()
+            Log.e(TAG, "Error iniciando vibración: ${e.message}", e)
         }
     }
 
@@ -107,17 +114,19 @@ object TimbreAlertManager {
         tipo: String,
         titulo: String,
         mensaje: String,
-        viviendaId: String
+        viviendaId: String,
+        ts: Long
     ): Intent {
         return Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra("abrir_alerta_portero", true)
             putExtra("tipo", tipo)
             putExtra("titulo", titulo)
             putExtra("mensaje", mensaje)
             putExtra("viviendaId", viviendaId)
+            putExtra("alerta_ts", ts)
         }
     }
 
@@ -126,39 +135,58 @@ object TimbreAlertManager {
         tipo: String,
         titulo: String,
         mensaje: String,
-        viviendaId: String
+        viviendaId: String,
+        ts: Long
     ) {
-        val notificationManager =
-            context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val canal = NotificationChannel(
                 CHANNEL_ID,
-                "Timbre de Portería",
+                "Alertas Críticas de Portería",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Alertas inmediatas de llamada en puerta"
+                description = "Timbre de puerta y bloqueo de 30 segundos"
                 setSound(null, null)
                 enableVibration(false)
+                setBypassDnd(true)
                 lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
             }
-            notificationManager.createNotificationChannel(canal)
+            nm.createNotificationChannel(canal)
         }
 
-        val intent = crearIntentActividad(context, tipo, titulo, mensaje, viviendaId)
-        val pendingIntent = PendingIntent.getActivity(
-            context,
-            NOTIFICATION_ID,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val intent = crearIntentActividad(context, tipo, titulo, mensaje, viviendaId, ts)
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+
+        val pendingIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val options = ActivityOptions.makeBasic().apply {
+                pendingIntentCreatorBackgroundActivityStartMode =
+                    ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+            }
+            PendingIntent.getActivity(context, NOTIFICATION_ID, intent, flags, options.toBundle())
+        } else {
+            PendingIntent.getActivity(context, NOTIFICATION_ID, intent, flags)
+        }
+
+        val categoria = if (tipo == "timbre") {
+            NotificationCompat.CATEGORY_CALL
+        } else {
+            NotificationCompat.CATEGORY_ALARM
+        }
+
+        val canFsi = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            nm.canUseFullScreenIntent()
+        } else {
+            true
+        }
+        Log.d(TAG, "canUseFullScreenIntent=$canFsi canDrawOverlays=${Settings.canDrawOverlays(context)}")
 
         val notificacion = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(titulo)
             .setContentText(mensaje)
             .setPriority(NotificationCompat.PRIORITY_MAX)
-            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setCategory(categoria)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setAutoCancel(true)
             .setOngoing(true)
@@ -166,7 +194,7 @@ object TimbreAlertManager {
             .setFullScreenIntent(pendingIntent, true)
             .build()
 
-        notificationManager.notify(NOTIFICATION_ID, notificacion)
+        nm.notify(NOTIFICATION_ID, notificacion)
     }
 
     fun abrirActividadEncima(
@@ -174,17 +202,16 @@ object TimbreAlertManager {
         tipo: String,
         titulo: String,
         mensaje: String,
-        viviendaId: String
+        viviendaId: String,
+        ts: Long
     ) {
-        val intent = crearIntentActividad(context, tipo, titulo, mensaje, viviendaId)
-
-        // Con SYSTEM_ALERT_WINDOW activo, startActivity tiene exención BAL en Android 14/15
-        if (Settings.canDrawOverlays(context)) {
-            try {
-                context.startActivity(intent)
-            } catch (e: Exception) {
-                e.printStackTrace()
-            }
+        val intent = crearIntentActividad(context, tipo, titulo, mensaje, viviendaId, ts)
+        try {
+            // Intenta abrir siempre (cubre SYSTEM_ALERT_WINDOW y permisos OEM de Xiaomi/HyperOS)
+            context.startActivity(intent)
+            Log.d(TAG, "startActivity(MainActivity) ejecutado")
+        } catch (e: Exception) {
+            Log.e(TAG, "startActivity bloqueado por el sistema: ${e.message}", e)
         }
     }
 
@@ -203,9 +230,10 @@ object TimbreAlertManager {
             context?.let {
                 val nm = it.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                 nm.cancel(NOTIFICATION_ID)
+                nm.cancel(LEGACY_FLUTTER_NOTIFICATION_ID)
             }
         } catch (e: Exception) {
-            e.printStackTrace()
+            Log.e(TAG, "Error deteniendo alerta: ${e.message}", e)
         }
     }
 }

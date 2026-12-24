@@ -6,17 +6,23 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import '../global.dart';
 import '../screens/alerta_portero_screen.dart';
 
+bool esTipoAlertaCritica(String? tipo) {
+  return tipo == 'timbre' || tipo == 'bloqueo' || tipo == 'bloqueo_casa';
+}
+
 class AlertaData {
   final String tipo;
   final String titulo;
   final String cuerpo;
   final String viviendaId;
+  final int timestamp;
 
   AlertaData({
     required this.tipo,
     required this.titulo,
     required this.cuerpo,
     required this.viviendaId,
+    this.timestamp = 0,
   });
 
   factory AlertaData.fromJson(String payloadJson) {
@@ -25,7 +31,8 @@ class AlertaData {
       tipo: (data['tipo'] ?? 'timbre').toString(),
       titulo: (data['titulo'] ?? 'Alerta de Portero').toString(),
       cuerpo: (data['cuerpo'] ?? '').toString(),
-      viviendaId: (data['vivienda_id'] ?? '1').toString(),
+      viviendaId: (data['vivienda_id'] ?? '0').toString(),
+      timestamp: int.tryParse((data['timestamp'] ?? '0').toString()) ?? 0,
     );
   }
 }
@@ -38,9 +45,18 @@ class LocalNotificationService {
       MethodChannel('com.controlaccesosjt.app/ringtone');
 
   static bool _pantallaAlertaAbierta = false;
+  static const int _vigenciaMs = 45000;
 
   static bool get estaAlertaAbierta =>
       _pantallaAlertaAbierta || AlertaPorteroScreen.estaAbierta;
+
+  static bool coincideConViviendaActual(String viviendaId) {
+    final idRecibido = int.tryParse(viviendaId) ?? 0;
+    if (viviendaIdActual > 0 && idRecibido > 0 && idRecibido != viviendaIdActual) {
+      return false;
+    }
+    return true;
+  }
 
   static void marcarAlertaCerrada() {
     _pantallaAlertaAbierta = false;
@@ -57,7 +73,7 @@ class LocalNotificationService {
     required String cuerpo,
     required String viviendaId,
   }) async {
-    if (!AlertaPorteroScreen.puedeAbrirse()) return;
+    if (!esTipoAlertaCritica(tipo) || !AlertaPorteroScreen.puedeAbrirse()) return;
 
     try {
       final contenido = jsonEncode({
@@ -82,18 +98,15 @@ class LocalNotificationService {
 
       if (!AlertaPorteroScreen.puedeAbrirse()) return null;
 
-      final dynamic data = jsonDecode(contenido);
-      final int ts = data['timestamp'] ?? 0;
-      final int diferenciaMs = DateTime.now().millisecondsSinceEpoch - ts;
+      final alerta = AlertaData.fromJson(contenido);
+      final int diferenciaMs =
+          DateTime.now().millisecondsSinceEpoch - alerta.timestamp;
 
-      if (diferenciaMs > 45000) return null;
+      if (alerta.timestamp == 0 || diferenciaMs > _vigenciaMs) return null;
+      if (!esTipoAlertaCritica(alerta.tipo)) return null;
+      if (!coincideConViviendaActual(alerta.viviendaId)) return null;
 
-      return AlertaData(
-        tipo: (data['tipo'] ?? 'timbre').toString(),
-        titulo: (data['titulo'] ?? 'Alerta de Portero').toString(),
-        cuerpo: (data['cuerpo'] ?? '').toString(),
-        viviendaId: (data['vivienda_id'] ?? '1').toString(),
-      );
+      return alerta;
     } catch (e) {
       debugPrint("Error leyendo alerta pendiente: $e");
       return null;
@@ -132,17 +145,7 @@ class LocalNotificationService {
       importance: Importance.high,
     );
 
-    const canalUrgente = AndroidNotificationChannel(
-      'portero_urgente_channel_v6',
-      'Alertas Urgentes de Portero',
-      description: 'Timbre de puerta y alertas de bloqueo de seguridad',
-      importance: Importance.max,
-      playSound: false,
-      enableVibration: false,
-    );
-
     await androidPlugin?.createNotificationChannel(canalNormal);
-    await androidPlugin?.createNotificationChannel(canalUrgente);
   }
 
   static Future<void> solicitarPermisos() async {
@@ -152,6 +155,7 @@ class LocalNotificationService {
               AndroidFlutterLocalNotificationsPlugin>();
       await androidPlugin?.requestNotificationsPermission();
       await androidPlugin?.requestFullScreenIntentPermission();
+      await _canalTimbre.invokeMethod('solicitarPermisoPantallaCompleta');
       await _canalTimbre.invokeMethod('solicitarPermisoSobreApps');
     } catch (e) {
       debugPrint("Permisos de notificación: $e");
@@ -165,6 +169,8 @@ class LocalNotificationService {
     required String viviendaId,
     bool desdeSegundoPlano = false,
   }) {
+    if (!esTipoAlertaCritica(tipo)) return;
+    if (!coincideConViviendaActual(viviendaId)) return;
     if (_pantallaAlertaAbierta || !AlertaPorteroScreen.puedeAbrirse()) return;
 
     _pantallaAlertaAbierta = true;
@@ -173,7 +179,7 @@ class LocalNotificationService {
     detenerNotificacionBanner();
 
     final idRecibido = int.tryParse(viviendaId) ?? 0;
-    if (idRecibido > 0) {
+    if (viviendaIdActual == 0 && idRecibido > 0) {
       viviendaIdActual = idRecibido;
     }
 
@@ -184,7 +190,9 @@ class LocalNotificationService {
               tipo: tipo,
               titulo: titulo,
               mensaje: cuerpo,
-              viviendaId: viviendaId,
+              viviendaId: viviendaIdActual > 0
+                  ? viviendaIdActual.toString()
+                  : viviendaId,
               desdeSegundoPlano: desdeSegundoPlano,
             ),
           ),
@@ -198,6 +206,10 @@ class LocalNotificationService {
   static void abrirPantallaAlertaDesdePayload(String payloadJson) {
     try {
       final alerta = AlertaData.fromJson(payloadJson);
+      final diferenciaMs =
+          DateTime.now().millisecondsSinceEpoch - alerta.timestamp;
+      if (alerta.timestamp > 0 && diferenciaMs > _vigenciaMs) return;
+
       abrirPantallaAlerta(
         tipo: alerta.tipo,
         titulo: alerta.titulo,
@@ -222,46 +234,6 @@ class LocalNotificationService {
     await _notificaciones.show(1, titulo, mensaje, detalles);
   }
 
-  static Future<void> mostrarAlertaCritica({
-    required String tipo,
-    required String titulo,
-    required String mensaje,
-    required String viviendaId,
-  }) async {
-    if (!AlertaPorteroScreen.puedeAbrirse()) return;
-
-    const android = AndroidNotificationDetails(
-      'portero_urgente_channel_v6',
-      'Alertas Urgentes de Portero',
-      channelDescription: 'Timbre de puerta y alertas de bloqueo de seguridad',
-      importance: Importance.max,
-      priority: Priority.max,
-      fullScreenIntent: true,
-      category: AndroidNotificationCategory.call,
-      playSound: false,
-      enableVibration: false,
-      ongoing: true,
-      autoCancel: true,
-    );
-
-    final payload = jsonEncode({
-      'tipo': tipo,
-      'titulo': titulo,
-      'cuerpo': mensaje,
-      'vivienda_id': viviendaId,
-    });
-
-    final detalles = NotificationDetails(android: android);
-
-    await _notificaciones.show(
-      999,
-      titulo,
-      mensaje,
-      detalles,
-      payload: payload,
-    );
-  }
-
   static Future<void> detenerNotificacionBanner() async {
     await _notificaciones.cancelAll();
   }
@@ -279,7 +251,15 @@ class LocalNotificationService {
         detalles.didNotificationLaunchApp &&
         detalles.notificationResponse?.payload != null) {
       await limpiarAlertaPendiente();
-      return AlertaData.fromJson(detalles.notificationResponse!.payload!);
+      final alerta = AlertaData.fromJson(detalles.notificationResponse!.payload!);
+      final diferenciaMs =
+          DateTime.now().millisecondsSinceEpoch - alerta.timestamp;
+      if (alerta.timestamp == 0 || diferenciaMs > _vigenciaMs) {
+        await _notificaciones.cancelAll();
+        return null;
+      }
+      if (!esTipoAlertaCritica(alerta.tipo)) return null;
+      return alerta;
     }
     return null;
   }

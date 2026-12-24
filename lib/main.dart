@@ -41,7 +41,13 @@ Future<void> main() async {
 
   if (alertaInicial != null) {
     final idRecibido = int.tryParse(alertaInicial.viviendaId) ?? 0;
-    if (idRecibido > 0) {
+    if (!esTipoAlertaCritica(alertaInicial.tipo)) {
+      alertaInicial = null;
+    } else if (viviendaIdActual > 0 &&
+        idRecibido > 0 &&
+        idRecibido != viviendaIdActual) {
+      alertaInicial = null;
+    } else if (viviendaIdActual == 0 && idRecibido > 0) {
       viviendaIdActual = idRecibido;
     }
   }
@@ -102,28 +108,35 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
   }
 
   Future<void> _navegarAAlertaPortero(Map<String, dynamic> datos) async {
+    final tipo = datos['tipo']?.toString() ?? 'timbre';
+    final viviendaId = datos['viviendaId']?.toString() ?? '0';
+
+    if (!esTipoAlertaCritica(tipo)) return;
+    if (!LocalNotificationService.coincideConViviendaActual(viviendaId)) {
+      return;
+    }
     if (_alertaEnPantalla || !AlertaPorteroScreen.puedeAbrirse()) return;
+
     _alertaEnPantalla = true;
     AlertaPorteroScreen.estaAbierta = true;
 
     try {
-      await LocalNotificationService.leerYLimpiarAlertaPendiente();
+      await LocalNotificationService.limpiarAlertaPendiente();
 
-      final viviendaId = datos['viviendaId']?.toString() ?? '2';
       final idRecibido = int.tryParse(viviendaId) ?? 0;
-      if (idRecibido > 0) {
+      if (viviendaIdActual == 0 && idRecibido > 0) {
         viviendaIdActual = idRecibido;
       }
+      final viviendaMostrar =
+          viviendaIdActual > 0 ? viviendaIdActual.toString() : viviendaId;
 
       await navigatorKey.currentState?.push(
         MaterialPageRoute(
           builder: (_) => AlertaPorteroScreen(
-            tipo: datos['tipo']?.toString() ?? 'timbre',
-            titulo:
-                datos['titulo']?.toString() ?? 'Timbre - Casa $viviendaId',
-            mensaje: datos['mensaje']?.toString() ??
-                'Alguien está llamando a la puerta de Casa $viviendaId',
-            viviendaId: viviendaId,
+            tipo: tipo,
+            titulo: datos['titulo']?.toString() ?? 'Alerta de Portero',
+            mensaje: datos['mensaje']?.toString() ?? '',
+            viviendaId: viviendaMostrar,
             desdeSegundoPlano: true,
           ),
         ),
@@ -152,18 +165,31 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
 
     final alerta =
         await LocalNotificationService.leerYLimpiarAlertaPendiente();
-    if (alerta == null || !AlertaPorteroScreen.puedeAbrirse()) return;
+    if (alerta == null) {
+      try {
+        final pendiente =
+            await _canalTimbre.invokeMethod('getAlertaPendiente');
+        if (pendiente != null) {
+          await _navegarAAlertaPortero(Map<String, dynamic>.from(pendiente));
+        }
+      } catch (_) {}
+      return;
+    }
+
+    if (!AlertaPorteroScreen.puedeAbrirse()) return;
 
     _alertaEnPantalla = true;
     AlertaPorteroScreen.estaAbierta = true;
     try {
+      final viviendaMostrar =
+          viviendaIdActual > 0 ? viviendaIdActual.toString() : alerta.viviendaId;
       await navigatorKey.currentState?.push(
         MaterialPageRoute(
           builder: (_) => AlertaPorteroScreen(
             tipo: alerta.tipo,
             titulo: alerta.titulo,
             mensaje: alerta.cuerpo,
-            viviendaId: alerta.viviendaId,
+            viviendaId: viviendaMostrar,
             desdeSegundoPlano: true,
           ),
         ),
@@ -178,11 +204,14 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     Widget pantallaInicial;
     if (widget.alertaInicial != null) {
+      final viviendaMostrar = viviendaIdActual > 0
+          ? viviendaIdActual.toString()
+          : widget.alertaInicial!.viviendaId;
       pantallaInicial = AlertaPorteroScreen(
         tipo: widget.alertaInicial!.tipo,
         titulo: widget.alertaInicial!.titulo,
         mensaje: widget.alertaInicial!.cuerpo,
-        viviendaId: widget.alertaInicial!.viviendaId,
+        viviendaId: viviendaMostrar,
         desdeSegundoPlano: true,
       );
     } else if (widget.sesionActiva) {

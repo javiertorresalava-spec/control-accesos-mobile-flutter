@@ -1,10 +1,12 @@
 package com.controlaccesosjt.app
 
+import android.app.NotificationManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.util.Log
 import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -17,18 +19,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
         habilitarPantallaBloqueada()
-
-        // Si falta el permiso "Aparecer encima" en Samsung, lleva directo a activarlo
-        if (!Settings.canDrawOverlays(this)) {
-            val intent = Intent(
-                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                Uri.parse("package:$packageName")
-            )
-            startActivity(intent)
-        }
-
         capturarIntentAlerta(intent)
     }
 
@@ -39,10 +30,12 @@ class MainActivity : FlutterActivity() {
         methodChannel?.setMethodCallHandler { call, result ->
             when (call.method) {
                 "iniciarTimbre" -> {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     TimbreAlertManager.iniciarSonidoYVibracion(this)
                     result.success(true)
                 }
                 "detenerTimbre" -> {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     TimbreAlertManager.detenerAlerta(this)
                     alertaPendiente = null
                     result.success(true)
@@ -51,6 +44,53 @@ class MainActivity : FlutterActivity() {
                     val pendiente = alertaPendiente
                     alertaPendiente = null
                     result.success(pendiente)
+                }
+                "solicitarPermisoSobreApps" -> {
+                    if (!Settings.canDrawOverlays(this)) {
+                        val intentPermiso = Intent(
+                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:$packageName")
+                        )
+                        startActivity(intentPermiso)
+                        result.success(false)
+                    } else {
+                        result.success(true)
+                    }
+                }
+                "solicitarPermisoPantallaCompleta" -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                        val nm = getSystemService(NotificationManager::class.java)
+                        if (!nm.canUseFullScreenIntent()) {
+                            val intentFsi = Intent(
+                                Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
+                                Uri.parse("package:$packageName")
+                            )
+                            startActivity(intentFsi)
+                            result.success(false)
+                        } else {
+                            result.success(true)
+                        }
+                    } else {
+                        result.success(true)
+                    }
+                }
+                "abrirPermisosMiui" -> {
+                    try {
+                        val intentMiui = Intent("miui.intent.action.APP_PERM_EDITOR").apply {
+                            setClassName(
+                                "com.miui.securitycenter",
+                                "com.miui.permcenter.permissions.PermissionsEditorActivity"
+                            )
+                            putExtra("extra_pkgname", packageName)
+                        }
+                        startActivity(intentMiui)
+                    } catch (_: Exception) {
+                        val fallback = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                            data = Uri.parse("package:$packageName")
+                        }
+                        startActivity(fallback)
+                    }
+                    result.success(true)
                 }
                 else -> result.notImplemented()
             }
@@ -72,22 +112,46 @@ class MainActivity : FlutterActivity() {
             @Suppress("DEPRECATION")
             window.addFlags(
                 WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-                        WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
-                        WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
+                    WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
             )
         }
     }
 
     private fun capturarIntentAlerta(intent: Intent?) {
-        if (intent?.getBooleanExtra("abrir_alerta_portero", false) == true) {
-            val datos = mapOf(
-                "tipo" to (intent.getStringExtra("tipo") ?: "timbre"),
-                "titulo" to (intent.getStringExtra("titulo") ?: "Timbre de Portería"),
-                "mensaje" to (intent.getStringExtra("mensaje") ?: "Alguien está llamando a la puerta"),
-                "viviendaId" to (intent.getStringExtra("viviendaId") ?: "2")
-            )
-            alertaPendiente = datos
-            methodChannel?.invokeMethod("abrirAlertaPortero", datos)
+        if (intent?.getBooleanExtra("abrir_alerta_portero", false) != true) return
+
+        val ts = intent.getLongExtra("alerta_ts", 0L)
+        val esReciente = ts == 0L || (System.currentTimeMillis() - ts) <= 45_000L
+
+        val tipo = intent.getStringExtra("tipo") ?: "timbre"
+        val viviendaId = intent.getStringExtra("viviendaId") ?: "0"
+        val titulo = intent.getStringExtra("titulo") ?: "Alerta de Portero"
+        val mensaje = intent.getStringExtra("mensaje") ?: ""
+
+        // Limpiar extras de inmediato para que no se reabra al volver a la app
+        intent.removeExtra("abrir_alerta_portero")
+        intent.removeExtra("tipo")
+        intent.removeExtra("titulo")
+        intent.removeExtra("mensaje")
+        intent.removeExtra("viviendaId")
+        intent.removeExtra("alerta_ts")
+
+        if (!esReciente) {
+            Log.d("TimbreDebug", "Intent de alerta descartado por antiguo (ts=$ts)")
+            return
         }
+
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+
+        val datos = mapOf(
+            "tipo" to tipo,
+            "titulo" to titulo,
+            "mensaje" to mensaje,
+            "viviendaId" to viviendaId,
+            "timestamp" to ts.toString()
+        )
+        alertaPendiente = datos
+        methodChannel?.invokeMethod("abrirAlertaPortero", datos)
     }
 }
