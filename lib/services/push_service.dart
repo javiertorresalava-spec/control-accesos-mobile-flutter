@@ -1,6 +1,8 @@
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
+import '../global.dart';
+import 'api_service.dart';
 import 'local_notification_service.dart';
 
 @pragma('vm:entry-point')
@@ -29,11 +31,51 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
 }
 
 class PushService {
-  static Future<void> inicializar() async {
-    final token = await FirebaseMessaging.instance.getToken();
-    debugPrint("TOKEN FCM: $token");
+  static bool _listenersConfigurados = false;
 
-    // 1. Dentro de la app: abre directo la pantalla de alerta sin banner redundante
+  static Future<void> sincronizarToken([String? tokenForzado]) async {
+    if (viviendaIdActual <= 0) return;
+
+    try {
+      final token =
+          tokenForzado ?? await FirebaseMessaging.instance.getToken();
+      if (token == null || token.isEmpty) return;
+
+      final ok = await ApiService.registrarTokenFCM(viviendaIdActual, token);
+      if (ok) {
+        debugPrint("TOKEN FCM sincronizado para Casa $viviendaIdActual");
+      } else {
+        debugPrint(
+          "No se pudo sincronizar TOKEN FCM para Casa $viviendaIdActual",
+        );
+      }
+    } catch (e) {
+      debugPrint("Error sincronizando TOKEN FCM: $e");
+    }
+  }
+
+  static Future<void> inicializar() async {
+    try {
+      final token = await FirebaseMessaging.instance.getToken();
+      debugPrint("TOKEN FCM: $token");
+
+      if (token != null && token.isNotEmpty && viviendaIdActual > 0) {
+        await sincronizarToken(token);
+      }
+    } catch (e) {
+      debugPrint("Error obteniendo TOKEN FCM inicial: $e");
+    }
+
+    if (_listenersConfigurados) return;
+    _listenersConfigurados = true;
+
+    // 1. Si Firebase rota o renueva el token, actualiza la tabla fcm_tokens en la Pi 5
+    FirebaseMessaging.instance.onTokenRefresh.listen((nuevoToken) async {
+      debugPrint("TOKEN FCM renovado: $nuevoToken");
+      await sincronizarToken(nuevoToken);
+    });
+
+    // 2. Dentro de la app: abre directo la pantalla de alerta sin banner redundante
     FirebaseMessaging.onMessage.listen((mensaje) async {
       final tipo = mensaje.data['tipo'];
 
@@ -53,13 +95,15 @@ class PushService {
         );
       } else {
         await LocalNotificationService.mostrar(
-          mensaje.notification?.title ?? "Notificación",
-          mensaje.notification?.body ?? "",
+          mensaje.notification?.title ??
+              mensaje.data['titulo'] ??
+              "Notificación",
+          mensaje.notification?.body ?? mensaje.data['cuerpo'] ?? "",
         );
       }
     });
 
-    // 2. Al tocar una notificación desde segundo plano
+    // 3. Al tocar una notificación desde segundo plano
     FirebaseMessaging.onMessageOpenedApp.listen((mensaje) async {
       await LocalNotificationService.limpiarAlertaPendiente();
       final tipo = mensaje.data['tipo'];

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -31,6 +32,8 @@ Future<void> main() async {
   if (sesionGuardada != null) {
     viviendaIdActual = sesionGuardada.viviendaId;
     usuarioActual = sesionGuardada.usuario;
+    // Sincronizar token en segundo plano para no bloquear el arranque ni alertas en frío
+    unawaited(PushService.sincronizarToken());
   }
 
   AlertaData? alertaInicial =
@@ -176,11 +179,19 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
       return;
     }
 
-    if (!AlertaPorteroScreen.puedeAbrirse()) return;
+    if (!esTipoAlertaCritica(alerta.tipo)) return;
+    if (!LocalNotificationService.coincideConViviendaActual(alerta.viviendaId)) {
+      return;
+    }
+    if (_alertaEnPantalla || !AlertaPorteroScreen.puedeAbrirse()) return;
 
     _alertaEnPantalla = true;
     AlertaPorteroScreen.estaAbierta = true;
     try {
+      final idRecibido = int.tryParse(alerta.viviendaId) ?? 0;
+      if (viviendaIdActual == 0 && idRecibido > 0) {
+        viviendaIdActual = idRecibido;
+      }
       final viviendaMostrar =
           viviendaIdActual > 0 ? viviendaIdActual.toString() : alerta.viviendaId;
       await navigatorKey.currentState?.push(

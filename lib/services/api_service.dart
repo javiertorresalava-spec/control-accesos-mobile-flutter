@@ -130,17 +130,32 @@ class ApiService {
     return jsonDecode(response.body);
   }
 
-  static Future<void> registrarTokenFCM(
+  static Future<bool> registrarTokenFCM(
     int viviendaId,
     String token,
   ) async {
-    await http.post(
-      Uri.parse(
-        '$baseUrl/fcm/registrar'
-        '?vivienda_id=$viviendaId'
-        '&token=$token',
-      ),
-    );
+    try {
+      final uri = Uri.parse('$baseUrl/fcm/registrar').replace(
+        queryParameters: {
+          'vivienda_id': viviendaId.toString(),
+          'token': token,
+        },
+      );
+      final response = await http
+          .post(uri)
+          .timeout(const Duration(seconds: 6));
+
+      if (response.statusCode == 200 || response.statusCode == 201) {
+        return true;
+      }
+      debugPrint(
+        'Error registrando token FCM (${response.statusCode}): ${response.body}',
+      );
+      return false;
+    } catch (e) {
+      debugPrint('Excepción registrando token FCM: $e');
+      return false;
+    }
   }
 
   static Future<bool> emitirAudioPortero(String claveMensaje) async {
