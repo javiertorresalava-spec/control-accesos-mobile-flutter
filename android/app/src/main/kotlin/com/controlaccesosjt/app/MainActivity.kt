@@ -1,10 +1,13 @@
 package com.controlaccesosjt.app
 
+import android.app.KeyguardManager
 import android.app.NotificationManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
 import android.util.Log
 import android.view.WindowManager
@@ -13,14 +16,29 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    companion object {
+        @Volatile
+        var estaEnPrimerPlano: Boolean = false
+    }
+
     private val CHANNEL = "com.controlaccesosjt.app/ringtone"
     private var methodChannel: MethodChannel? = null
     private var alertaPendiente: Map<String, String>? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        habilitarPantallaBloqueada()
+        deshabilitarPantallaBloqueada()
         capturarIntentAlerta(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        estaEnPrimerPlano = true
+    }
+
+    override fun onPause() {
+        estaEnPrimerPlano = false
+        super.onPause()
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -30,7 +48,7 @@ class MainActivity : FlutterActivity() {
         methodChannel?.setMethodCallHandler { call, result ->
             when (call.method) {
                 "iniciarTimbre" -> {
-                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    habilitarPantallaBloqueada()
                     TimbreAlertManager.iniciarSonidoYVibracion(this)
                     result.success(true)
                 }
@@ -38,6 +56,19 @@ class MainActivity : FlutterActivity() {
                     window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     TimbreAlertManager.detenerAlerta(this)
                     alertaPendiente = null
+                    result.success(true)
+                }
+                "enviarAlFondo" -> {
+                    deshabilitarPantallaBloqueada()
+                    moveTaskToBack(true)
+                    result.success(true)
+                }
+                "prepararMenuPrincipal" -> {
+                    val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+                    deshabilitarPantallaBloqueada()
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && km.isKeyguardLocked) {
+                        km.requestDismissKeyguard(this, null)
+                    }
                     result.success(true)
                 }
                 "getAlertaPendiente" -> {
@@ -99,7 +130,6 @@ class MainActivity : FlutterActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        habilitarPantallaBloqueada()
         setIntent(intent)
         capturarIntentAlerta(intent)
     }
@@ -112,10 +142,23 @@ class MainActivity : FlutterActivity() {
             @Suppress("DEPRECATION")
             window.addFlags(
                 WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
-                    WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
             )
         }
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    private fun deshabilitarPantallaBloqueada() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(false)
+            setTurnScreenOn(false)
+        }
+        @Suppress("DEPRECATION")
+        window.clearFlags(
+            WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
+                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        )
     }
 
     private fun capturarIntentAlerta(intent: Intent?) {
@@ -128,6 +171,12 @@ class MainActivity : FlutterActivity() {
         val viviendaId = intent.getStringExtra("viviendaId") ?: "0"
         val titulo = intent.getStringExtra("titulo") ?: "Alerta de Portero"
         val mensaje = intent.getStringExtra("mensaje") ?: ""
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+        val desdeSegundoPlano = intent.getBooleanExtra(
+            "desde_segundo_plano",
+            !(estaEnPrimerPlano && pm.isInteractive && !km.isKeyguardLocked)
+        )
 
         // Limpiar extras de inmediato para que no se reabra al volver a la app
         intent.removeExtra("abrir_alerta_portero")
@@ -136,20 +185,22 @@ class MainActivity : FlutterActivity() {
         intent.removeExtra("mensaje")
         intent.removeExtra("viviendaId")
         intent.removeExtra("alerta_ts")
+        intent.removeExtra("desde_segundo_plano")
 
         if (!esReciente) {
             Log.d("TimbreDebug", "Intent de alerta descartado por antiguo (ts=$ts)")
             return
         }
 
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        habilitarPantallaBloqueada()
 
         val datos = mapOf(
             "tipo" to tipo,
             "titulo" to titulo,
             "mensaje" to mensaje,
             "viviendaId" to viviendaId,
-            "timestamp" to ts.toString()
+            "timestamp" to ts.toString(),
+            "desdeSegundoPlano" to desdeSegundoPlano.toString()
         )
         alertaPendiente = datos
         methodChannel?.invokeMethod("abrirAlertaPortero", datos)

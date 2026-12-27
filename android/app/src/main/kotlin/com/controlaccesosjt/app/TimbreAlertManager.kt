@@ -1,6 +1,7 @@
 package com.controlaccesosjt.app
 
 import android.app.ActivityOptions
+import android.app.KeyguardManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -28,6 +29,12 @@ object TimbreAlertManager {
     private var vibrator: Vibrator? = null
     private var alertaEnCurso = false
 
+    private fun estabaAppActivaEnPrimerPlano(context: Context): Boolean {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+        val km = context.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+        return MainActivity.estaEnPrimerPlano && pm.isInteractive && !km.isKeyguardLocked
+    }
+
     fun iniciarAlertaCompleta(
         context: Context,
         tipo: String,
@@ -36,11 +43,16 @@ object TimbreAlertManager {
         viviendaId: String
     ) {
         val ts = System.currentTimeMillis()
-        Log.d(TAG, "iniciarAlertaCompleta tipo=$tipo casa=$viviendaId ts=$ts")
+        // Evaluar antes de encender la pantalla para no falsificar primer plano
+        val desdeSegundoPlano = !estabaAppActivaEnPrimerPlano(context)
+        Log.d(
+            TAG,
+            "iniciarAlertaCompleta tipo=$tipo casa=$viviendaId ts=$ts desdeSegundoPlano=$desdeSegundoPlano"
+        )
         encenderPantallaSiApagada(context)
         iniciarSonidoYVibracion(context)
-        mostrarNotificacionBarra(context, tipo, titulo, mensaje, viviendaId, ts)
-        abrirActividadEncima(context, tipo, titulo, mensaje, viviendaId, ts)
+        mostrarNotificacionBarra(context, tipo, titulo, mensaje, viviendaId, ts, desdeSegundoPlano)
+        abrirActividadEncima(context, tipo, titulo, mensaje, viviendaId, ts, desdeSegundoPlano)
     }
 
     private fun encenderPantallaSiApagada(context: Context) {
@@ -115,7 +127,8 @@ object TimbreAlertManager {
         titulo: String,
         mensaje: String,
         viviendaId: String,
-        ts: Long
+        ts: Long,
+        desdeSegundoPlano: Boolean = true
     ): Intent {
         return Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -127,6 +140,7 @@ object TimbreAlertManager {
             putExtra("mensaje", mensaje)
             putExtra("viviendaId", viviendaId)
             putExtra("alerta_ts", ts)
+            putExtra("desde_segundo_plano", desdeSegundoPlano)
         }
     }
 
@@ -136,7 +150,8 @@ object TimbreAlertManager {
         titulo: String,
         mensaje: String,
         viviendaId: String,
-        ts: Long
+        ts: Long,
+        desdeSegundoPlano: Boolean = true
     ) {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
@@ -155,7 +170,9 @@ object TimbreAlertManager {
             nm.createNotificationChannel(canal)
         }
 
-        val intent = crearIntentActividad(context, tipo, titulo, mensaje, viviendaId, ts)
+        val intent = crearIntentActividad(
+            context, tipo, titulo, mensaje, viviendaId, ts, desdeSegundoPlano
+        )
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
 
         val pendingIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -203,9 +220,12 @@ object TimbreAlertManager {
         titulo: String,
         mensaje: String,
         viviendaId: String,
-        ts: Long
+        ts: Long,
+        desdeSegundoPlano: Boolean = true
     ) {
-        val intent = crearIntentActividad(context, tipo, titulo, mensaje, viviendaId, ts)
+        val intent = crearIntentActividad(
+            context, tipo, titulo, mensaje, viviendaId, ts, desdeSegundoPlano
+        )
         try {
             // Intenta abrir siempre (cubre SYSTEM_ALERT_WINDOW y permisos OEM de Xiaomi/HyperOS)
             context.startActivity(intent)

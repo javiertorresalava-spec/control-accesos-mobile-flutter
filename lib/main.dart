@@ -113,6 +113,9 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
   Future<void> _navegarAAlertaPortero(Map<String, dynamic> datos) async {
     final tipo = datos['tipo']?.toString() ?? 'timbre';
     final viviendaId = datos['viviendaId']?.toString() ?? '0';
+    final bool desdeSegundoPlano =
+        (datos['desdeSegundoPlano']?.toString().toLowerCase() ?? 'true') !=
+            'false';
 
     if (!esTipoAlertaCritica(tipo)) return;
     if (!LocalNotificationService.coincideConViviendaActual(viviendaId)) {
@@ -140,7 +143,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
             titulo: datos['titulo']?.toString() ?? 'Alerta de Portero',
             mensaje: datos['mensaje']?.toString() ?? '',
             viviendaId: viviendaMostrar,
-            desdeSegundoPlano: true,
+            desdeSegundoPlano: desdeSegundoPlano,
           ),
         ),
       );
