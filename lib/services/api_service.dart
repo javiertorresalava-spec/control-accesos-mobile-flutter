@@ -18,6 +18,22 @@ class ApiService {
     return jsonDecode(response.body);
   }
 
+  static Future<JsonMap> obtenerResumen() async {
+    final response = await http
+        .get(
+          Uri.parse(
+            '$baseUrl/resumen?vivienda_id=$viviendaIdActual',
+          ),
+        )
+        .timeout(const Duration(seconds: 6));
+
+    if (response.statusCode == 200) {
+      return jsonDecode(response.body) as JsonMap;
+    }
+
+    throw Exception('Error ${response.statusCode}: ${response.body}');
+  }
+
   static Future<List<dynamic>> obtenerNotificaciones() async {
     final response = await http.get(
       Uri.parse(

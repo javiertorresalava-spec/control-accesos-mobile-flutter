@@ -20,14 +20,85 @@ class DashboardScreen extends StatefulWidget {
 
 class _DashboardScreenState extends State<DashboardScreen> {
   bool _cargando = true;
+  String _periodoSeleccionado = 'hoy';
+  JsonMap _resumen = {};
   List<dynamic> _historialCasa = [];
-  List<dynamic> _notificacionesCasa = [];
-  List<dynamic> _evidenciasCasa = [];
 
   @override
   void initState() {
     super.initState();
     _cargarDatosResidente();
+  }
+
+  bool _esAccesoValido(dynamic item) {
+    final tipo = (item['tipo_usuario'] ?? item['tipo'] ?? '')
+        .toString()
+        .trim()
+        .toLowerCase();
+
+    final accesoOk = item['acceso'] == true ||
+        item['acceso'].toString().trim().toLowerCase() == 'true';
+
+    final viviendaItem = int.tryParse((item['vivienda_id'] ?? '').toString());
+    final mismaVivienda = viviendaIdActual == 0 ||
+        viviendaItem == null ||
+        viviendaItem == viviendaIdActual;
+
+    return accesoOk &&
+        (tipo == 'residente' || tipo == 'visitante') &&
+        mismaVivienda;
+  }
+
+  DateTime? _parsearFecha(dynamic item) {
+    final raw = item['fecha'] ?? item['fecha_hora'] ?? item['created_at'];
+    if (raw == null) return null;
+    final texto = raw.toString().trim();
+    if (texto.isEmpty) return null;
+    return DateTime.tryParse(texto.replaceFirst(' ', 'T'));
+  }
+
+  JsonMap _construirResumenFallback({
+    required List<dynamic> historial,
+    required List<dynamic> notificaciones,
+    required List<dynamic> evidencias,
+  }) {
+    final ahora = DateTime.now();
+    final inicioHoy = DateTime(ahora.year, ahora.month, ahora.day);
+    final inicioSemana = inicioHoy.subtract(Duration(days: inicioHoy.weekday - 1));
+    final inicioMes = DateTime(ahora.year, ahora.month, 1);
+
+    final accesosValidos = historial.where(_esAccesoValido).toList();
+
+    int contar(List<dynamic> lista, DateTime? desde) {
+      if (desde == null) return lista.length;
+      return lista.where((item) {
+        final dt = _parsearFecha(item);
+        return dt != null && !dt.isBefore(desde);
+      }).length;
+    }
+
+    return {
+      'hoy': {
+        'registros': contar(accesosValidos, inicioHoy),
+        'alertas': contar(notificaciones, inicioHoy),
+        'fotos': contar(evidencias, inicioHoy),
+      },
+      'semana': {
+        'registros': contar(accesosValidos, inicioSemana),
+        'alertas': contar(notificaciones, inicioSemana),
+        'fotos': contar(evidencias, inicioSemana),
+      },
+      'mes': {
+        'registros': contar(accesosValidos, inicioMes),
+        'alertas': contar(notificaciones, inicioMes),
+        'fotos': contar(evidencias, inicioMes),
+      },
+      'todo': {
+        'registros': contar(accesosValidos, null),
+        'alertas': contar(notificaciones, null),
+        'fotos': contar(evidencias, null),
+      },
+    };
   }
 
   Future<void> _cargarDatosResidente() async {
@@ -38,17 +109,37 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
 
     try {
-      final resultados = await Future.wait([
-        ApiService.obtenerHistorial().catchError((_) => <dynamic>[]),
-        ApiService.obtenerNotificaciones().catchError((_) => <dynamic>[]),
-        ApiService.obtenerEvidencias().catchError((_) => <dynamic>[]),
-      ]);
+      final Future<List<dynamic>> futHistorial =
+          ApiService.obtenerHistorial().catchError((_) => <dynamic>[]);
+
+      JsonMap? resumenApi;
+      try {
+        resumenApi = await ApiService.obtenerResumen();
+      } catch (e) {
+        debugPrint("Endpoint /resumen no disponible, usando fallback: $e");
+      }
+
+      final historial = await futHistorial;
+
+      JsonMap resumenFinal;
+      if (resumenApi != null) {
+        resumenFinal = resumenApi;
+      } else {
+        final notificaciones =
+            await ApiService.obtenerNotificaciones().catchError((_) => <dynamic>[]);
+        final evidencias =
+            await ApiService.obtenerEvidencias().catchError((_) => <dynamic>[]);
+        resumenFinal = _construirResumenFallback(
+          historial: historial,
+          notificaciones: notificaciones,
+          evidencias: evidencias,
+        );
+      }
 
       if (!mounted) return;
       setState(() {
-        _historialCasa = resultados[0];
-        _notificacionesCasa = resultados[1];
-        _evidenciasCasa = resultados[2];
+        _resumen = resumenFinal;
+        _historialCasa = historial;
         _cargando = false;
       });
     } catch (e) {
@@ -59,6 +150,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
         });
       }
     }
+  }
+
+  int _obtenerConteoActual(String clave) {
+    final bloque = _resumen[_periodoSeleccionado];
+    if (bloque is Map) {
+      final valor = bloque[clave];
+      if (valor is int) return valor;
+      return int.tryParse(valor?.toString() ?? '0') ?? 0;
+    }
+    return 0;
   }
 
   String _formatearFechaCorta(dynamic fechaRaw) {
@@ -103,6 +204,71 @@ class _DashboardScreenState extends State<DashboardScreen> {
         (route) => false,
       );
     }
+  }
+
+  Widget _selectorPeriodo() {
+    const opciones = [
+      ('hoy', 'Hoy'),
+      ('semana', 'Semana'),
+      ('mes', 'Mes'),
+      ('todo', 'Todo'),
+    ];
+
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: const Color(0xFFE2E8F0),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        children: opciones.map((op) {
+          final clave = op.$1;
+          final etiqueta = op.$2;
+          final activo = _periodoSeleccionado == clave;
+
+          return Expanded(
+            child: InkWell(
+              onTap: () {
+                if (!activo) {
+                  setState(() {
+                    _periodoSeleccionado = clave;
+                  });
+                }
+              },
+              borderRadius: BorderRadius.circular(9),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                decoration: BoxDecoration(
+                  color: activo ? Colors.white : Colors.transparent,
+                  borderRadius: BorderRadius.circular(9),
+                  boxShadow: activo
+                      ? const [
+                          BoxShadow(
+                            color: Colors.black12,
+                            blurRadius: 4,
+                            offset: Offset(0, 1),
+                          ),
+                        ]
+                      : null,
+                ),
+                child: Text(
+                  etiqueta,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: activo ? FontWeight.bold : FontWeight.w500,
+                    color: activo
+                        ? const Color(0xFF0F172A)
+                        : Colors.grey.shade700,
+                  ),
+                ),
+              ),
+            ),
+          );
+        }).toList(),
+      ),
+    );
   }
 
   Widget _botonAccionRapida({
@@ -391,7 +557,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
               const SizedBox(height: 22),
 
-              // 3. Resumen exclusivo de la vivienda del residente
+              // 3. Resumen exclusivo de la vivienda del residente con selector de periodo
               Text(
                 "Actividad de Casa $viviendaIdActual",
                 style: const TextStyle(
@@ -400,7 +566,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   color: Color(0xFF0F172A),
                 ),
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 10),
+              _selectorPeriodo(),
+              const SizedBox(height: 10),
               if (_cargando)
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 20),
@@ -412,7 +580,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     _tarjetaMetricaCasa(
                       icono: Icons.door_front_door_outlined,
                       etiqueta: "Registros",
-                      valor: _historialCasa.length.toString(),
+                      valor: _obtenerConteoActual('registros').toString(),
                       color: Colors.blue.shade700,
                       onTap: () => widget.onCambiarTab?.call(3),
                     ),
@@ -420,7 +588,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     _tarjetaMetricaCasa(
                       icono: Icons.notifications_none_rounded,
                       etiqueta: "Alertas",
-                      valor: _notificacionesCasa.length.toString(),
+                      valor: _obtenerConteoActual('alertas').toString(),
                       color: Colors.amber.shade800,
                       onTap: () => widget.onCambiarTab?.call(1),
                     ),
@@ -428,7 +596,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     _tarjetaMetricaCasa(
                       icono: Icons.photo_camera_outlined,
                       etiqueta: "Fotos",
-                      valor: _evidenciasCasa.length.toString(),
+                      valor: _obtenerConteoActual('fotos').toString(),
                       color: Colors.teal.shade700,
                       onTap: () => widget.onCambiarTab?.call(4),
                     ),
